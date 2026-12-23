@@ -120,7 +120,7 @@ const fdate=d=>d?new Date(d).toLocaleDateString('fr-FR'):'';
 /* ============ Données ============ */
 let S=null;
 const ui={tab:'cave',q:'',color:'',group:'couleur',who:'',empty:false,plan:'casiers',hl:null,dish:'',with:'',pairRes:null};
-const defState=()=>({v:2,settings:{key:'',model:'gemini-2.5-flash'},cellars:[],cur:null,wines:[],sig:{},csig:{},pendingDel:[],auth:null,uid:null});
+const defState=()=>({v:2,settings:{key:'',model:'gemini-3.5-flash'},cellars:[],cur:null,wines:[],sig:{},csig:{},pendingDel:[],auth:null,uid:null});
 const canon=v=>Array.isArray(v)?'['+v.map(canon).join(',')+']':(v&&typeof v==='object')?'{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v);
 function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('macave',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function load(){try{const db=await idb();return await new Promise(res=>{const q=db.transaction('kv').objectStore('kv').get('state');q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}catch(e){return null}}
@@ -401,13 +401,24 @@ A.saveForm=()=>{
 };
 
 /* ============ Gemini ============ */
-async function gemini(parts,{search=false}={}){
+async function pickModel(){
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':S.settings.key}});
+  if(!r.ok)return null;const j=await r.json();
+  const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
+  const ver=n=>parseFloat(n.match(/gemini-([\d.]+)/)[1]);
+  ok.sort((a,b)=>ver(b)-ver(a)||(/lite/.test(a)?1:0)-(/lite/.test(b)?1:0));
+  return ok[0]||null;
+}
+async function gemini(parts,opt={},retry=true){
+  const {search=false}=opt;
   if(!S.settings.key)throw new Error('NOKEY');
   const body={contents:[{parts}],generationConfig:{temperature:.2}};
   if(search)body.tools=[{google_search:{}}];else body.generationConfig.responseMimeType='application/json';
   const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.settings.model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.settings.key},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok){const e=new Error(j.error?.message||('Erreur '+r.status));e.status=r.status;throw e}
+  if(!r.ok){
+    if(r.status===404&&retry){const m=await pickModel().catch(()=>null);if(m&&m!==S.settings.model){S.settings.model=m;save();toast('Modèle changé : '+m);return gemini(parts,opt,false)}}
+    const e=new Error(j.error?.message||('Erreur '+r.status));e.status=r.status;throw e}
   const t=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
   if(!t)throw new Error('Réponse vide');return t;
 }
@@ -585,7 +596,7 @@ function vSet(){
   <div class="card"><b>✏️ Noms des caves</b>${S.cellars.filter(c=>c.own).map(c=>`<input value="${esc(c.name)}" onchange="A.rename('${c.id}',this.value)">`).join('')}</div>`;
 }
 A.rename=(id,v)=>{S.cellars.find(c=>c.id===id).name=v.trim()||'Cave';save();render()};
-A.saveSet=()=>{S.settings.key=$('#s_key').value.trim();S.settings.model=$('#s_model').value.trim()||'gemini-2.5-flash';save();toast('Enregistré ✅')};
+A.saveSet=()=>{S.settings.key=$('#s_key').value.trim();S.settings.model=$('#s_model').value.trim()||'gemini-3.5-flash';save();toast('Enregistré ✅')};
 A.testKey=async()=>{A.saveSet();try{await gemini([{text:'Réponds en JSON : {"ok":true}'}]);toast('✅ La clé fonctionne !')}catch(e){toast('⚠️ '+errMsg(e))}};
 A.export=()=>{const b=new Blob([JSON.stringify({wines:S.wines,cellars:S.cellars.map(c=>({id:c.id,name:c.name,kind:c.kind,casiers:c.casiers}))})],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`macave-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
 A.importFile=inp=>{const f=inp.files[0];inp.value='';if(!f)return;const r=new FileReader();r.onload=()=>{try{
