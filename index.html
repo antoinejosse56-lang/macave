@@ -389,13 +389,23 @@ A.saveForm=()=>{
     S.wines.push(w);save();A.close();
     if(isPapa()&&unplaced(w)>0)A.suggest(w.id);else toast(isCubi(w)?'Cubi ajouté ✅':'Ajouté ✅');
   }else{
-    const o=wine(d.id);const keep=o.prices||[];const oldQ=o.qty;
-    Object.assign(o,w);o.prices=keep;
+    const o=wine(d.id);let keep=o.prices||[];const oldQ=o.qty;
+    const oldV=parseInt(o.vintage),oldF=String(o.from||''),oldU=String(o.until||''),oldId=[o.producer,o.name,o.appellation,o.vintage].join('|');
+    Object.assign(o,w);
+    const newV=parseInt(o.vintage),dV=(oldV&&newV)?newV-oldV:0;
+    if(dV){ // l'année a changé : on décale la fenêtre de garde si l'utilisateur ne l'a pas retouchée lui-même
+      if(String(o.from||'')===oldF&&oldF&&+oldF)o.from=+oldF+dV;
+      if(String(o.until||'')===oldU&&oldU&&+oldU)o.until=+oldU+dV;
+    }
+    const idChanged=oldId!==[o.producer,o.name,o.appellation,o.vintage].join('|');
+    if(idChanged){keep=keep.filter(x=>x.s!=='estim')} // les estimations IA portaient sur l'ancien vin
+    o.prices=keep;ui.pairRes=null;
     const first=o.prices.find(p=>p.s==='achat');
     if(price!=null){if(first){first.p=price;first.d=w.date}else o.prices.push({d:w.date,p:price,s:'achat'})}
     if(o.slots.length>o.qty)o.slots=o.slots.slice(0,o.qty);
     if(isCubi(o))o.slots=[];
     save();render();
+    if(idChanged&&S.settings.key)setTimeout(()=>A.estimate(o.id,true),400); // nouvelle estimation avec les bonnes infos
     if(isPapa()&&o.qty>oldQ&&unplaced(o)>0)A.suggest(o.id);else A.detail(o.id);
   }
 };
@@ -431,12 +441,12 @@ function errMsg(e){
   if(e instanceof TypeError)return 'Pas de connexion internet';
   return e.message||'Erreur';
 }
-A.estimate=async id=>{
+A.estimate=async(id,quiet)=>{
   const w=wine(id);toast('✨ Recherche du prix en cours…');
   try{
     const t=await gemini([{text:`Cherche sur le web le prix moyen actuel constaté en France (euros TTC, par bouteille, hors promotion exceptionnelle) du vin suivant : ${[w.producer,w.name,w.appellation,w.vintage].filter(Boolean).join(' ')} (format ${FORMATS.find(f=>f[0]===w.format)?.[1]}). Sources possibles : cavistes, Vivino, Wine-Searcher. Réponds UNIQUEMENT en JSON : {"price": nombre, "note": "source courte"}`}],{search:true});
     const j=parseJSON(t);if(!j||!(j.price>0))throw new Error('Prix introuvable pour ce vin');
-    w.prices.push({d:today(),p:+j.price,s:'estim',n:j.note});save();toast('Estimation ajoutée : '+euro(j.price));A.detail(id);render();
+    w.prices.push({d:today(),p:+j.price,s:'estim',n:j.note});save();toast('Estimation ajoutée : '+euro(j.price));if(!quiet)A.detail(id);render();
   }catch(e){toast('⚠️ '+errMsg(e))}
 };
 
