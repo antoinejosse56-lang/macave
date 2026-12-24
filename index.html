@@ -607,7 +607,7 @@ function vSet(){
   <div class="btns" style="margin-bottom:0"><button class="btn" onclick="sync()">🔄 Synchroniser</button><button class="btn red" onclick="A.logout(true)">Se déconnecter</button></div></div>
   <div class="card"><b>🤖 Lecture des étiquettes (Gemini, gratuit)</b>
   <ol class="mut" style="padding-left:20px"><li>Ouvre <b>aistudio.google.com/apikey</b></li><li>Connecte-toi avec un compte Google, « Créer une clé API »</li><li>Copie la clé et colle-la ci-dessous</li></ol>
-  <label class="l">Clé API Gemini</label><input id="s_key" type="password" value="${esc(S.settings.key)}" autocomplete="off">
+  <label class="l">Clé API Gemini</label><input id="s_key" type="password" value="${esc(S.settings.key)}" autocomplete="off" oninput="A.autoKey()" onchange="A.autoKey()">
   <label class="l">Modèle</label><input id="s_model" value="${esc(S.settings.model)}">
   <div class="btns"><button class="btn pri" onclick="A.saveSet()">Enregistrer</button><button class="btn" onclick="A.testKey()">Tester</button></div>
   <p class="mut">La clé reste sur cet appareil. Les photos d'étiquettes sont envoyées à Google pour être lues.</p></div>
@@ -616,7 +616,8 @@ function vSet(){
   <div class="card"><b>✏️ Noms des caves</b>${S.cellars.filter(c=>c.own).map(c=>`<input value="${esc(c.name)}" onchange="A.rename('${c.id}',this.value)">`).join('')}</div>`;
 }
 A.rename=(id,v)=>{S.cellars.find(c=>c.id===id).name=v.trim()||'Cave';save();render()};
-A.saveSet=()=>{S.settings.key=$('#s_key').value.trim();S.settings.model=$('#s_model').value.trim()||'gemini-3.5-flash';save();toast('Enregistré ✅')};
+A.autoKey=()=>{const k=$('#s_key').value.trim();S.settings.key=k;try{localStorage.setItem('macave_key',k)}catch(e){}persist()};
+A.saveSet=()=>{S.settings.key=$('#s_key').value.trim();S.settings.model=$('#s_model').value.trim()||'gemini-3.5-flash';try{localStorage.setItem('macave_key',S.settings.key);localStorage.setItem('macave_model',S.settings.model)}catch(e){}save();toast('Enregistré ✅')};
 A.testKey=async()=>{A.saveSet();try{await gemini([{text:'Réponds en JSON : {"ok":true}'}]);toast('✅ La clé fonctionne !')}catch(e){toast('⚠️ '+errMsg(e))}};
 A.export=()=>{const b=new Blob([JSON.stringify({wines:S.wines,cellars:S.cellars.map(c=>({id:c.id,name:c.name,kind:c.kind,casiers:c.casiers}))})],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`macave-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
 A.importFile=inp=>{const f=inp.files[0];inp.value='';if(!f)return;const r=new FileReader();r.onload=()=>{try{
@@ -758,6 +759,7 @@ window.addEventListener('online',()=>sync());
 (async()=>{
   S=await load();
   if(!S||S.v!==2){const st=S&&S.settings;S=defState();if(st)S.settings=st}
+  try{if(!S.settings.key){const k=localStorage.getItem('macave_key');if(k){S.settings.key=k;const m=localStorage.getItem('macave_model');if(m)S.settings.model=m;persist()}}}catch(e){}
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
   render();
   if(S.auth)sync();else authView();
