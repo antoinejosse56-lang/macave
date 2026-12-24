@@ -411,23 +411,33 @@ A.saveForm=()=>{
 };
 
 /* ============ Gemini ============ */
-async function pickModel(){
+async function listModels(){
   const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':S.settings.key}});
-  if(!r.ok)return null;const j=await r.json();
+  if(!r.ok)return [];const j=await r.json();
   const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
   const ver=n=>parseFloat(n.match(/gemini-([\d.]+)/)[1]);
   ok.sort((a,b)=>ver(b)-ver(a)||(/lite/.test(a)?1:0)-(/lite/.test(b)?1:0));
-  return ok[0]||null;
+  return ok;
 }
-async function gemini(parts,opt={},retry=true){
+async function pickModel(){return (await listModels())[0]||null}
+async function gemini(parts,opt={},retry=true,model){
   const {search=false}=opt;
   if(!S.settings.key)throw new Error('NOKEY');
+  const mdl=model||S.settings.model;
   const body={contents:[{parts}],generationConfig:{temperature:.2}};
   if(search)body.tools=[{google_search:{}}];else body.generationConfig.responseMimeType='application/json';
-  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.settings.model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.settings.key},body:JSON.stringify(body)});
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.settings.key},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok){
     if(r.status===404&&retry){const m=await pickModel().catch(()=>null);if(m&&m!==S.settings.model){S.settings.model=m;save();toast('Modèle changé : '+m);return gemini(parts,opt,false)}}
+    if(r.status===429&&retry){ // plafond gratuit atteint sur ce modèle : chaque modèle a son propre quota, on essaie les autres
+      const cands=(await listModels().catch(()=>[])).filter(n=>n!==mdl).slice(0,4);
+      for(const m of cands){
+        try{const t=await gemini(parts,opt,false,m);if(m!==S.settings.model){S.settings.model=m;save();toast('Modèle changé : '+m)}return t}
+        catch(e2){if(e2.status!==429&&e2.status!==404)throw e2}
+      }
+      if(search){try{return await gemini(parts,{...opt,search:false},false,mdl)}catch(e3){}} // sans recherche web, quota différent
+    }
     const e=new Error(j.error?.message||('Erreur '+r.status));e.status=r.status;throw e}
   const t=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
   if(!t)throw new Error('Réponse vide');return t;
@@ -436,7 +446,7 @@ function parseJSON(t){t=String(t).replace(/```json|```/g,'');const m=t.match(/[\
 function errMsg(e){
   if(e.message==='NOKEY')return 'Aucune clé Gemini (Réglages)';
   if(e.status===400&&/key/i.test(e.message))return 'Clé Gemini invalide';
-  if(e.status===429)return 'Limite gratuite atteinte, réessaie dans une minute';
+  if(e.status===429)return /PerDay|per day|daily/i.test(e.message)?'Quota gratuit du jour épuisé sur tous les modèles, réessaie demain':'Limite gratuite atteinte sur tous les modèles, réessaie dans une minute';
   if(e.status===404)return 'Modèle introuvable (change-le dans Réglages)';
   if(e instanceof TypeError)return 'Pas de connexion internet';
   return e.message||'Erreur';
